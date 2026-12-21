@@ -31,7 +31,7 @@ export const operator = (operators: string[]) =>
 // For example "SELECT$ME" should be tokenized as:
 // - ["SELECT$ME"] when $ is allowed inside identifiers
 // - ["SELECT", "$", "ME"] when $ can't be part of identifiers.
-const rejectIdentCharsPattern = ({ rest, dashes }: IdentChars): string =>
+export const rejectIdentCharsPattern =({ rest, dashes }: IdentChars): string =>
   rest || dashes ? `(?![${rest || ''}${dashes ? '-' : ''}])` : '';
 
 /**

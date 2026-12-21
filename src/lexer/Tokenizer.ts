@@ -5,6 +5,7 @@ import TokenizerEngine, { TokenRule } from './TokenizerEngine.js';
 import { escapeRegExp, patternToRegex } from './regexUtil.js';
 import { equalizeWhitespace, Optional } from '../utils.js';
 import { NestedComment } from './NestedComment.js';
+import { ReservedWordMatcher, WordReader } from './ReservedWordMatcher.js';
 
 type OptionalTokenRule = Optional<TokenRule, 'regex'>;
 
@@ -30,6 +31,8 @@ export default class Tokenizer {
   // These rules can be cached as they only depend on
   // the Tokenizer config options specified for each SQL dialect
   private buildRulesBeforeParams(cfg: TokenizerOptions): TokenRule[] {
+    const wordReader = new WordReader();
+
     return this.validRules([
       {
         type: TokenType.DISABLE_COMMENT,
@@ -146,17 +149,17 @@ export default class Tokenizer {
         : []),
       {
         type: TokenType.RESERVED_FUNCTION_NAME,
-        regex: regex.reservedWord(cfg.reservedFunctionNames, cfg.identChars),
+        regex: new ReservedWordMatcher(cfg.reservedFunctionNames, cfg.identChars, wordReader),
         text: toCanonical,
       },
       {
         type: TokenType.RESERVED_DATA_TYPE,
-        regex: regex.reservedWord(cfg.reservedDataTypes, cfg.identChars),
+        regex: new ReservedWordMatcher(cfg.reservedDataTypes, cfg.identChars, wordReader),
         text: toCanonical,
       },
       {
         type: TokenType.RESERVED_KEYWORD,
-        regex: regex.reservedWord(cfg.reservedKeywords, cfg.identChars),
+        regex: new ReservedWordMatcher(cfg.reservedKeywords, cfg.identChars, wordReader),
         text: toCanonical,
       },
       // Match strings before parameters,
