@@ -13,16 +13,23 @@ export interface TokenRule {
   // But to allow for more complex matching logic,
   // an object can be given that implements a RegExpLike interface.
   regex: RegExpLike;
+  // All ASCII characters that the regex can match at the beginning of a token.
+  // The rule is skipped at other ASCII characters. When undefined, it's never skipped.
+  firstChars?: string;
   // Called with the raw string that was matched
   text?: (rawText: string) => string;
   key?: (rawText: string) => string;
 }
 
+// Returns the rules that need to be tried at the given character
+export type RuleLookup = (charCode: number) => TokenRule[];
+
 export default class TokenizerEngine {
   private input = ''; // The input SQL string to process
   private index = 0; // Current position in string
 
-  constructor(private rules: TokenRule[], private dialectName: string) {}
+  // The rules of the first lookup have precedence over the rules of the next ones
+  constructor(private ruleLookups: RuleLookup[], private dialectName: string) {}
 
   /**
    * Takes a SQL string and breaks it into tokens.
@@ -87,10 +94,13 @@ export default class TokenizerEngine {
   }
 
   private getNextToken(): Token | undefined {
-    for (const rule of this.rules) {
-      const token = this.match(rule);
-      if (token) {
-        return token;
+    const charCode = this.input.charCodeAt(this.index);
+    for (const lookupRules of this.ruleLookups) {
+      for (const rule of lookupRules(charCode)) {
+        const token = this.match(rule);
+        if (token) {
+          return token;
+        }
       }
     }
     return undefined;

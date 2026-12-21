@@ -1,7 +1,9 @@
 import { Token, TokenType } from './token.js';
 import * as regex from './regexFactory.js';
+import * as firstChars from './firstChars.js';
 import { ParamTypes, TokenizerOptions } from './TokenizerOptions.js';
-import TokenizerEngine, { TokenRule } from './TokenizerEngine.js';
+import TokenizerEngine, { RuleLookup, TokenRule } from './TokenizerEngine.js';
+import { createRuleLookup } from './createRuleLookup.js';
 import { escapeRegExp, patternToRegex } from './regexUtil.js';
 import { equalizeWhitespace, Optional } from '../utils.js';
 import { NestedComment } from './NestedComment.js';
@@ -9,131 +11,124 @@ import { NestedComment } from './NestedComment.js';
 type OptionalTokenRule = Optional<TokenRule, 'regex'>;
 
 export default class Tokenizer {
-  private rulesBeforeParams: TokenRule[];
-  private rulesAfterParams: TokenRule[];
+  private lookupBeforeParams: RuleLookup;
+  private lookupAfterParams: RuleLookup;
 
   constructor(private cfg: TokenizerOptions, private dialectName: string) {
-    this.rulesBeforeParams = this.buildRulesBeforeParams(cfg);
-    this.rulesAfterParams = this.buildRulesAfterParams(cfg);
+    this.lookupBeforeParams = createRuleLookup(this.buildRulesBeforeParams(cfg));
+    this.lookupAfterParams = createRuleLookup(this.buildRulesAfterParams(cfg));
   }
 
   public tokenize(input: string, paramTypesOverrides: ParamTypes): Token[] {
-    const rules = [
-      ...this.rulesBeforeParams,
-      ...this.buildParamRules(this.cfg, paramTypesOverrides),
-      ...this.rulesAfterParams,
+    const ruleLookups = [
+      this.lookupBeforeParams,
+      createRuleLookup(this.buildParamRules(this.cfg, paramTypesOverrides)),
+      this.lookupAfterParams,
     ];
-    const tokens = new TokenizerEngine(rules, this.dialectName).tokenize(input);
+    const tokens = new TokenizerEngine(ruleLookups, this.dialectName).tokenize(input);
     return this.cfg.postProcess ? this.cfg.postProcess(tokens) : tokens;
   }
 
   // These rules can be cached as they only depend on
   // the Tokenizer config options specified for each SQL dialect
   private buildRulesBeforeParams(cfg: TokenizerOptions): TokenRule[] {
+    const lineCommentTypes = cfg.lineCommentTypes ?? ['--'];
+
     return this.validRules([
       {
         type: TokenType.DISABLE_COMMENT,
         regex:
           /(\/\* *sql-formatter-disable *\*\/[\s\S]*?(?:\/\* *sql-formatter-enable *\*\/|$))/uy,
+        firstChars: '/',
       },
       {
         type: TokenType.BLOCK_COMMENT,
         regex: cfg.nestedBlockComments ? new NestedComment() : /(\/\*[^]*?\*\/)/uy,
+        firstChars: '/',
       },
       {
         type: TokenType.LINE_COMMENT,
-        regex: regex.lineComment(cfg.lineCommentTypes ?? ['--']),
+        regex: regex.lineComment(lineCommentTypes),
+        firstChars: firstChars.ofStrings(lineCommentTypes),
       },
       {
         type: TokenType.QUOTED_IDENTIFIER,
         regex: regex.string(cfg.identTypes),
+        firstChars: firstChars.ofQuotes(cfg.identTypes),
       },
       {
         type: TokenType.NUMBER,
         regex: cfg.underscoresInNumbers
           ? /(?:0x[0-9a-fA-F_]+|0b[01_]+|(?:-\s*)?(?:[0-9_]*\.[0-9_]+|[0-9_]+(?:\.[0-9_]*)?)(?:[eE][-+]?[0-9_]+(?:\.[0-9_]+)?)?)(?![\w\p{Alphabetic}])/uy
           : /(?:0x[0-9a-fA-F]+|0b[01]+|(?:-\s*)?(?:[0-9]*\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+(?:\.[0-9]+)?)?)(?![\w\p{Alphabetic}])/uy,
+        firstChars: firstChars.ofNumbers(cfg.underscoresInNumbers),
       },
       // RESERVED_KEYWORD_PHRASE and RESERVED_DATA_TYPE_PHRASE  is matched before all other keyword tokens
       // to e.g. prioritize matching "TIMESTAMP WITH TIME ZONE" phrase over "WITH" clause.
-      {
-        type: TokenType.RESERVED_KEYWORD_PHRASE,
-        regex: regex.reservedWord(cfg.reservedKeywordPhrases ?? [], cfg.identChars),
-        text: toCanonical,
-      },
-      {
-        type: TokenType.RESERVED_DATA_TYPE_PHRASE,
-        regex: regex.reservedWord(cfg.reservedDataTypePhrases ?? [], cfg.identChars),
-        text: toCanonical,
-      },
+      this.reservedWordRule(TokenType.RESERVED_KEYWORD_PHRASE, cfg.reservedKeywordPhrases ?? []),
+      this.reservedWordRule(TokenType.RESERVED_DATA_TYPE_PHRASE, cfg.reservedDataTypePhrases ?? []),
       {
         type: TokenType.CASE,
         regex: /CASE\b/iuy,
+        firstChars: 'Cc',
         text: toCanonical,
       },
       {
         type: TokenType.END,
         regex: /END\b/iuy,
+        firstChars: 'Ee',
         text: toCanonical,
       },
       {
         type: TokenType.BETWEEN,
         regex: /BETWEEN\b/iuy,
+        firstChars: 'Bb',
         text: toCanonical,
       },
       {
         type: TokenType.LIMIT,
         regex: cfg.reservedClauses.includes('LIMIT') ? /LIMIT\b/iuy : undefined,
+        firstChars: 'Ll',
         text: toCanonical,
       },
-      {
-        type: TokenType.RESERVED_CLAUSE,
-        regex: regex.reservedWord(cfg.reservedClauses, cfg.identChars),
-        text: toCanonical,
-      },
-      {
-        type: TokenType.RESERVED_SELECT,
-        regex: regex.reservedWord(cfg.reservedSelect, cfg.identChars),
-        text: toCanonical,
-      },
-      {
-        type: TokenType.RESERVED_SET_OPERATION,
-        regex: regex.reservedWord(cfg.reservedSetOperations, cfg.identChars),
-        text: toCanonical,
-      },
+      this.reservedWordRule(TokenType.RESERVED_CLAUSE, cfg.reservedClauses),
+      this.reservedWordRule(TokenType.RESERVED_SELECT, cfg.reservedSelect),
+      this.reservedWordRule(TokenType.RESERVED_SET_OPERATION, cfg.reservedSetOperations),
       {
         type: TokenType.WHEN,
         regex: /WHEN\b/iuy,
+        firstChars: 'Ww',
         text: toCanonical,
       },
       {
         type: TokenType.ELSE,
         regex: /ELSE\b/iuy,
+        firstChars: 'Ee',
         text: toCanonical,
       },
       {
         type: TokenType.THEN,
         regex: /THEN\b/iuy,
+        firstChars: 'Tt',
         text: toCanonical,
       },
-      {
-        type: TokenType.RESERVED_JOIN,
-        regex: regex.reservedWord(cfg.reservedJoins, cfg.identChars),
-        text: toCanonical,
-      },
+      this.reservedWordRule(TokenType.RESERVED_JOIN, cfg.reservedJoins),
       {
         type: TokenType.AND,
         regex: /AND\b/iuy,
+        firstChars: 'Aa',
         text: toCanonical,
       },
       {
         type: TokenType.OR,
         regex: /OR\b/iuy,
+        firstChars: 'Oo',
         text: toCanonical,
       },
       {
         type: TokenType.XOR,
         regex: cfg.supportsXor ? /XOR\b/iuy : undefined,
+        firstChars: 'Xx',
         text: toCanonical,
       },
       ...(cfg.operatorKeyword
@@ -141,73 +136,84 @@ export default class Tokenizer {
             {
               type: TokenType.OPERATOR,
               regex: /OPERATOR *\([^)]+\)/iuy,
+              firstChars: 'Oo',
             },
           ]
         : []),
-      {
-        type: TokenType.RESERVED_FUNCTION_NAME,
-        regex: regex.reservedWord(cfg.reservedFunctionNames, cfg.identChars),
-        text: toCanonical,
-      },
-      {
-        type: TokenType.RESERVED_DATA_TYPE,
-        regex: regex.reservedWord(cfg.reservedDataTypes, cfg.identChars),
-        text: toCanonical,
-      },
-      {
-        type: TokenType.RESERVED_KEYWORD,
-        regex: regex.reservedWord(cfg.reservedKeywords, cfg.identChars),
-        text: toCanonical,
-      },
+      this.reservedWordRule(TokenType.RESERVED_FUNCTION_NAME, cfg.reservedFunctionNames),
+      this.reservedWordRule(TokenType.RESERVED_DATA_TYPE, cfg.reservedDataTypes),
+      this.reservedWordRule(TokenType.RESERVED_KEYWORD, cfg.reservedKeywords),
       // Match strings before parameters,
       // this will ensure we match $foo$...$foo$ strings before $foo parameters.
-      { type: TokenType.STRING, regex: regex.string(cfg.stringTypes) },
+      {
+        type: TokenType.STRING,
+        regex: regex.string(cfg.stringTypes),
+        firstChars: firstChars.ofQuotes(cfg.stringTypes),
+      },
     ]);
+  }
+
+  private reservedWordRule(type: TokenType, words: string[]): TokenRule {
+    return {
+      type,
+      regex: regex.reservedWord(words, this.cfg.identChars),
+      firstChars: firstChars.ofWords(words),
+      text: toCanonical,
+    };
   }
 
   // These rules can also be cached as they only depend on
   // the Tokenizer config options specified for each SQL dialect
   private buildRulesAfterParams(cfg: TokenizerOptions): TokenRule[] {
+    const operators = [
+      // standard operators
+      '+',
+      '-',
+      '/',
+      '>',
+      '<',
+      '=',
+      '<>',
+      '<=',
+      '>=',
+      '!=',
+      ...(cfg.operators ?? []),
+    ];
+    const propertyAccessOperators = ['.', ...(cfg.propertyAccessOperators ?? [])];
+
     return this.validRules([
       {
         type: TokenType.VARIABLE,
         regex: cfg.variableTypes ? regex.variable(cfg.variableTypes) : undefined,
+        firstChars: firstChars.ofQuotes(cfg.variableTypes ?? []),
       },
       {
         type: TokenType.IDENTIFIER,
         regex: regex.identifier(cfg.identChars),
+        firstChars: firstChars.ofIdentifiers(cfg.identChars),
       },
-      { type: TokenType.DELIMITER, regex: /[;]/uy },
-      { type: TokenType.COMMA, regex: /[,]/y },
+      { type: TokenType.DELIMITER, regex: /[;]/uy, firstChars: ';' },
+      { type: TokenType.COMMA, regex: /[,]/y, firstChars: ',' },
       {
         type: TokenType.OPEN_PAREN,
         regex: regex.parenthesis('open', cfg.extraParens),
+        firstChars: '([{',
       },
       {
         type: TokenType.CLOSE_PAREN,
         regex: regex.parenthesis('close', cfg.extraParens),
+        firstChars: ')]}',
       },
       {
         type: TokenType.OPERATOR,
-        regex: regex.operator([
-          // standard operators
-          '+',
-          '-',
-          '/',
-          '>',
-          '<',
-          '=',
-          '<>',
-          '<=',
-          '>=',
-          '!=',
-          ...(cfg.operators ?? []),
-        ]),
+        regex: regex.operator(operators),
+        firstChars: firstChars.ofStrings(operators),
       },
-      { type: TokenType.ASTERISK, regex: /[*]/uy },
+      { type: TokenType.ASTERISK, regex: /[*]/uy, firstChars: '*' },
       {
         type: TokenType.PROPERTY_ACCESS_OPERATOR,
-        regex: regex.operator(['.', ...(cfg.propertyAccessOperators ?? [])]),
+        regex: regex.operator(propertyAccessOperators),
+        firstChars: firstChars.ofStrings(propertyAccessOperators),
       },
     ]);
   }
@@ -235,11 +241,13 @@ export default class Tokenizer {
           paramTypes.named,
           regex.identifierPattern(cfg.paramChars || cfg.identChars)
         ),
+        firstChars: firstChars.ofStrings(paramTypes.named),
         key: v => v.slice(1),
       },
       {
         type: TokenType.QUOTED_PARAMETER,
         regex: regex.parameter(paramTypes.quoted, regex.stringPattern(cfg.identTypes)),
+        firstChars: firstChars.ofStrings(paramTypes.quoted),
         key: v =>
           (({ tokenKey, quoteChar }) =>
             tokenKey.replace(new RegExp(escapeRegExp('\\' + quoteChar), 'gu'), quoteChar))({
@@ -250,11 +258,13 @@ export default class Tokenizer {
       {
         type: TokenType.NUMBERED_PARAMETER,
         regex: regex.parameter(paramTypes.numbered, '[0-9]+'),
+        firstChars: firstChars.ofStrings(paramTypes.numbered),
         key: v => v.slice(1),
       },
       {
         type: TokenType.POSITIONAL_PARAMETER,
         regex: paramTypes.positional ? /[?]/y : undefined,
+        firstChars: '?',
       },
       ...paramTypes.custom.map(
         (customParam): TokenRule => ({
