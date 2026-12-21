@@ -5,8 +5,9 @@ import { disambiguateTokens } from '../lexer/disambiguateTokens.js';
 import { ParamTypes } from '../lexer/TokenizerOptions.js';
 import { StatementNode } from './ast.js';
 import grammar from './grammar.js';
+import EarleyParser from './EarleyParser.js';
 import LexerAdapter from './LexerAdapter.js';
-import { createEofToken } from '../lexer/token.js';
+import { createEofToken, Token } from '../lexer/token.js';
 
 const { Parser: NearleyParser, Grammar } = nearley;
 
@@ -14,33 +15,44 @@ export interface Parser {
   parse(sql: string, paramTypesOverrides: ParamTypes): StatementNode[];
 }
 
+// The parser only depends on the grammar and keeps no state between the calls of parse()
+let earleyParser: EarleyParser | undefined;
+
 /**
- * Creates a parser object which wraps the setup of Nearley parser
+ * Creates a parser object which wraps the setup of the actual parser
  */
 export function createParser(tokenizer: Tokenizer): Parser {
-  let paramTypesOverrides: ParamTypes = {};
-  const lexer = new LexerAdapter(chunk => [
-    ...disambiguateTokens(tokenizer.tokenize(chunk, paramTypesOverrides)),
-    createEofToken(chunk.length),
-  ]);
-  const parser = new NearleyParser(Grammar.fromCompiled(grammar), { lexer });
-
   return {
     parse: (sql: string, paramTypes: ParamTypes) => {
-      // share paramTypesOverrides with Tokenizer
-      paramTypesOverrides = paramTypes;
+      const tokens = [
+        ...disambiguateTokens(tokenizer.tokenize(sql, paramTypes)),
+        createEofToken(sql.length),
+      ];
 
-      const { results } = parser.feed(sql);
+      earleyParser ??= new EarleyParser(grammar);
+      const results = earleyParser.parse(tokens);
 
-      if (results.length === 1) {
-        return results[0];
-      } else if (results.length === 0) {
-        // Ideally we would report a line number where the parser failed,
-        // but I haven't found a way to get this info from Nearley :(
-        throw new Error('Parse error: Invalid SQL');
-      } else {
-        throw new Error(`Parse error: Ambiguous grammar\n${JSON.stringify(results, undefined, 2)}`);
-      }
+      return results.length === 1 ? results[0] : parseWithNearley(sql, tokens);
     },
   };
+}
+
+/**
+ * Parses with the original Nearley parser.
+ * It's slower, but produces detailed error messages for SQL that can't be parsed.
+ */
+function parseWithNearley(sql: string, tokens: Token[]): StatementNode[] {
+  const lexer = new LexerAdapter(() => tokens);
+  const parser = new NearleyParser(Grammar.fromCompiled(grammar), { lexer });
+  const { results } = parser.feed(sql);
+
+  if (results.length === 1) {
+    return results[0];
+  } else if (results.length === 0) {
+    // Ideally we would report a line number where the parser failed,
+    // but I haven't found a way to get this info from Nearley :(
+    throw new Error('Parse error: Invalid SQL');
+  } else {
+    throw new Error(`Parse error: Ambiguous grammar\n${JSON.stringify(results, undefined, 2)}`);
+  }
 }
