@@ -14,6 +14,18 @@ export interface Parser {
   parse(sql: string, paramTypesOverrides: ParamTypes): StatementNode[];
 }
 
+let sharedGrammar: ReturnType<typeof Grammar.fromCompiled> | undefined;
+
+/**
+ * Returns the Grammar object, which is only built once.
+ * It can be shared by all parsers as Nearley only reads from it.
+ * The state of the parsing is stored inside the parser object.
+ */
+const getGrammar = () => {
+  sharedGrammar ??= Grammar.fromCompiled(grammar);
+  return sharedGrammar;
+};
+
 /**
  * Creates a parser object which wraps the setup of Nearley parser
  */
@@ -23,7 +35,7 @@ export function createParser(tokenizer: Tokenizer): Parser {
     ...disambiguateTokens(tokenizer.tokenize(chunk, paramTypesOverrides)),
     createEofToken(chunk.length),
   ]);
-  const parser = new NearleyParser(Grammar.fromCompiled(grammar), { lexer });
+  const parser = new NearleyParser(getGrammar(), { lexer });
 
   return {
     parse: (sql: string, paramTypes: ParamTypes) => {
