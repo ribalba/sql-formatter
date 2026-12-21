@@ -1,0 +1,44 @@
+---
+name: sql-formatter test suite and benchmark
+author: didi@green-coding.io
+description: Runs the sql-formatter Jest suite 5 time(s) in one worker and a benchmark with a fixed number of iterations
+
+custom_metrics:
+  tests_passed:
+    unit: tests
+  benchmark_operations:
+    unit: operations
+
+services:
+  library:
+    image: gmt-opt-sql-formatter
+    build:
+      context: ..
+      dockerfile: gmt/Dockerfile
+    command: sleep infinity
+    environment:
+      TZ: "UTC"
+      CI: "1"
+
+flow:
+  - name: Prepare
+    container: library
+    hidden: true
+    commands:
+      - type: console
+        command: node gmt/jest.mjs 1
+        note: Fill the Jest transform cache
+
+  - name: Jest suite
+    container: library
+    commands:
+      - type: console
+        command: node gmt/jest.mjs 5
+        note: Run the test suite
+
+  - name: Benchmark
+    container: library
+    commands:
+      - type: console
+        command: node gmt/bench.mjs
+        note: Run the fixed-iteration benchmark

@@ -1,0 +1,65 @@
+{
+  "tests": 5922,
+  "benchmark": {
+    "report postgresql": {
+      "iterations": 415,
+      "check": "44f3eb27a1ba5128-595830"
+    },
+    "schema postgresql": {
+      "iterations": 936,
+      "check": "0089582262e172e7-677554"
+    },
+    "changes postgresql": {
+      "iterations": 621,
+      "check": "132825ed22b7c6d5-562516"
+    },
+    "all mysql upper case": {
+      "iterations": 201,
+      "check": "8cf10493245e9818-610528"
+    },
+    "all mariadb": {
+      "iterations": 187,
+      "check": "2830e1a269a83806-568744"
+    },
+    "all sqlite": {
+      "iterations": 209,
+      "check": "2830e1a269a83806-635668"
+    },
+    "all bigquery": {
+      "iterations": 181,
+      "check": "ad79bc5b3dd937eb-548139"
+    },
+    "all snowflake": {
+      "iterations": 204,
+      "check": "bc1e97f74c2b1e93-620050"
+    },
+    "all transactsql tabular": {
+      "iterations": 209,
+      "check": "cee24da61d4c3b42-796598"
+    },
+    "all plsql": {
+      "iterations": 180,
+      "check": "a13991f5bc244a03-547090"
+    },
+    "all spark": {
+      "iterations": 220,
+      "check": "ac8e46fe1443111e-667590"
+    },
+    "all standard sql": {
+      "iterations": 192,
+      "check": "d4b6969b914dbea9-690514"
+    },
+    "short query": {
+      "iterations": 5069,
+      "check": "c06ef98bca604286-409960"
+    },
+    "long in list": {
+      "iterations": 129,
+      "check": "3dac8900014b2936-1089037"
+    },
+    "long or chain": {
+      "iterations": 97,
+      "check": "6f0edf3942812972-506039"
+    }
+  }
+}
