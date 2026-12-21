@@ -9,13 +9,6 @@ import { Token, TokenType } from '../lexer/token.js';
 // A proper lexer gets passed to Nearley Parser constructor.
 const lexer = new LexerAdapter(chunk => []);
 
-// Used for unwrapping grammar rules like:
-//
-//   rule -> ( foo | bar | baz )
-//
-// which otherwise produce single element nested inside two arrays
-const unwrap = <T>([[el]]: T[][]): T => el;
-
 const toKeywordNode = (token: Token): KeywordNode => ({
   type: NodeType.keyword,
   tokenType: token.type,
@@ -71,6 +64,39 @@ const addCommentsToArray = (nodes: AstNode[], { leading, trailing }: CommentAtta
   return nodes;
 };
 
+// Postprocessors that are shared by several alternatives of a rule
+
+const statement = ([children, delimiter]: any[]) => ({
+  type: NodeType.statement,
+  children: materializeExpressionList(children),
+  hasSemicolon: delimiter.type === TokenType.DELIMITER,
+});
+
+const selectClause = ([nameToken, exp, expressions]: any[]) => ({
+  type: NodeType.clause,
+  nameKw: toKeywordNode(nameToken),
+  // Nearley completes every prefix; only materialize the surviving clause's children.
+  get children(): AstNode[] {
+    return [exp, ...materializeExpressionList(expressions)];
+  },
+});
+
+const identifier = ([token]: Token[]) => ({
+  type: NodeType.identifier,
+  quoted: token.type !== TokenType.IDENTIFIER,
+  text: token.text,
+});
+
+const parameter = ([token]: Token[]) => ({ type: NodeType.parameter, key: token.key, text: token.text });
+
+const literal = ([token]: Token[]) => ({ type: NodeType.literal, text: token.text });
+
+const operator = ([token]: Token[]) => ({ type: NodeType.operator, text: token.text });
+
+const keyword = ([token]: Token[]) => toKeywordNode(token);
+
+const dataType = ([token]: Token[]) => toDataTypeNode(token);
+
 %}
 @lexer lexer
 
@@ -79,6 +105,10 @@ const addCommentsToArray = (nodes: AstNode[], { leading, trailing }: CommentAtta
 # The _ rule matches optional comments.
 #
 # Similarly any rule name anding with _ (like "foo_") matches optional comments in the end.
+#
+# Avoid groups like ( foo | bar ) in rules that are tried for every token. Nearley compiles
+# each group to an additional rule, which means additional work at every nesting level.
+# Instead write a separate postprocessor for each alternative.
 
 main -> statement:* {%
   ([statements]) => {
@@ -94,13 +124,9 @@ main -> statement:* {%
   }
 %}
 
-statement -> expressions_or_clauses (%DELIMITER | %EOF) {%
-  ([children, [delimiter]]) => ({
-    type: NodeType.statement,
-    children: materializeExpressionList(children),
-    hasSemicolon: delimiter.type === TokenType.DELIMITER,
-  })
-%}
+statement ->
+    expressions_or_clauses %DELIMITER {% statement %}
+  | expressions_or_clauses %EOF {% statement %}
 
 # To avoid ambiguity, plain expressions can only come before clauses
 # For performance, keep both in one persistent list until the surrounding rule is complete.
@@ -118,10 +144,10 @@ expression_list -> expression_list free_form_sql {%
 %}
 
 clause ->
-  ( limit_clause
-  | select_clause
-  | other_clause
-  | set_operation ) {% unwrap %}
+    limit_clause {% id %}
+  | select_clause {% id %}
+  | other_clause {% id %}
+  | set_operation {% id %}
 
 limit_clause -> %LIMIT _ expression_chain_ (%COMMA free_form_sql:+):? {%
   ([limitToken, _, exp1, optional]) => {
@@ -143,16 +169,9 @@ limit_clause -> %LIMIT _ expression_chain_ (%COMMA free_form_sql:+):? {%
   }
 %}
 
-select_clause -> %RESERVED_SELECT (all_columns_asterisk expression_list | asteriskless_free_form_sql expression_list) {%
-  ([nameToken, [exp, expressions]]) => ({
-    type: NodeType.clause,
-    nameKw: toKeywordNode(nameToken),
-    // Nearley completes every prefix; only materialize the surviving clause's children.
-    get children(): AstNode[] {
-      return [exp, ...materializeExpressionList(expressions)];
-    },
-  })
-%}
+select_clause ->
+    %RESERVED_SELECT all_columns_asterisk expression_list {% selectClause %}
+  | %RESERVED_SELECT asteriskless_free_form_sql expression_list {% selectClause %}
 select_clause -> %RESERVED_SELECT {%
   ([nameToken]) => ({
     type: NodeType.clause,
@@ -207,35 +226,43 @@ _andless_expression_with_comments -> _ andless_expression {%
   ([_, expr]) => addComments(expr, { leading: _ })
 %}
 
-free_form_sql -> ( asteriskless_free_form_sql | asterisk ) {% unwrap %}
+free_form_sql ->
+    asteriskless_free_form_sql {% id %}
+  | asterisk {% id %}
 
 asteriskless_free_form_sql ->
-  ( asteriskless_andless_expression
-  | logic_operator
-  | comma
-  | comment
-  | other_keyword ) {% unwrap %}
+    asteriskless_andless_expression {% id %}
+  | logic_operator {% id %}
+  | comma {% id %}
+  | comment {% id %}
+  | other_keyword {% id %}
 
-expression -> ( andless_expression | logic_operator ) {% unwrap %}
+expression ->
+    andless_expression {% id %}
+  | logic_operator {% id %}
 
-andless_expression -> ( asteriskless_andless_expression | asterisk ) {% unwrap %}
+andless_expression ->
+    asteriskless_andless_expression {% id %}
+  | asterisk {% id %}
 
 asteriskless_andless_expression ->
-  ( atomic_expression | between_predicate | case_expression ) {% unwrap %}
+    atomic_expression {% id %}
+  | between_predicate {% id %}
+  | case_expression {% id %}
 
 atomic_expression ->
-  ( array_subscript
-  | function_call
-  | property_access
-  | parenthesis
-  | curly_braces
-  | square_brackets
-  | operator
-  | identifier
-  | parameter
-  | literal
-  | data_type
-  | keyword ) {% unwrap %}
+    array_subscript {% id %}
+  | function_call {% id %}
+  | property_access {% id %}
+  | parenthesis {% id %}
+  | curly_braces {% id %}
+  | square_brackets {% id %}
+  | operator {% id %}
+  | identifier {% id %}
+  | parameter {% id %}
+  | literal {% id %}
+  | data_type {% id %}
+  | keyword {% id %}
 
 array_subscript -> %ARRAY_IDENTIFIER _ square_brackets {%
   ([arrayToken, _, brackets]) => ({
@@ -339,40 +366,36 @@ case_clause -> %ELSE _ expression_chain_ {%
   })
 %}
 
-comma -> ( %COMMA ) {% ([[token]]) => ({ type: NodeType.comma }) %}
+comma -> %COMMA {% () => ({ type: NodeType.comma }) %}
 
-asterisk -> ( %ASTERISK ) {% ([[token]]) => ({ type: NodeType.operator, text: token.text }) %}
+asterisk -> %ASTERISK {% operator %}
 
-operator -> ( %OPERATOR ) {% ([[token]]) => ({ type: NodeType.operator, text: token.text }) %}
+operator -> %OPERATOR {% operator %}
 
 identifier ->
-  ( %IDENTIFIER
-  | %QUOTED_IDENTIFIER
-  | %VARIABLE ) {% ([[token]]) => ({ type: NodeType.identifier, quoted: token.type !== "IDENTIFIER", text: token.text }) %}
+    %IDENTIFIER {% identifier %}
+  | %QUOTED_IDENTIFIER {% identifier %}
+  | %VARIABLE {% identifier %}
 
 parameter ->
-  ( %NAMED_PARAMETER
-  | %QUOTED_PARAMETER
-  | %NUMBERED_PARAMETER
-  | %POSITIONAL_PARAMETER
-  | %CUSTOM_PARAMETER ) {% ([[token]]) => ({ type: NodeType.parameter, key: token.key, text: token.text }) %}
+    %NAMED_PARAMETER {% parameter %}
+  | %QUOTED_PARAMETER {% parameter %}
+  | %NUMBERED_PARAMETER {% parameter %}
+  | %POSITIONAL_PARAMETER {% parameter %}
+  | %CUSTOM_PARAMETER {% parameter %}
 
 literal ->
-  ( %NUMBER
-  | %STRING ) {% ([[token]]) => ({ type: NodeType.literal, text: token.text }) %}
+    %NUMBER {% literal %}
+  | %STRING {% literal %}
 
 keyword ->
-  ( %RESERVED_KEYWORD
-  | %RESERVED_KEYWORD_PHRASE
-  | %RESERVED_JOIN ) {%
-  ([[token]]) => toKeywordNode(token)
-%}
+    %RESERVED_KEYWORD {% keyword %}
+  | %RESERVED_KEYWORD_PHRASE {% keyword %}
+  | %RESERVED_JOIN {% keyword %}
 
 data_type ->
-  ( %RESERVED_DATA_TYPE
-  | %RESERVED_DATA_TYPE_PHRASE ) {%
-  ([[token]]) => toDataTypeNode(token)
-%}
+    %RESERVED_DATA_TYPE {% dataType %}
+  | %RESERVED_DATA_TYPE_PHRASE {% dataType %}
 data_type -> %RESERVED_PARAMETERIZED_DATA_TYPE _ parenthesis {%
   ([nameToken, _, parens]) => ({
     type: NodeType.parameterized_data_type,
@@ -382,19 +405,15 @@ data_type -> %RESERVED_PARAMETERIZED_DATA_TYPE _ parenthesis {%
 %}
 
 logic_operator ->
-  ( %AND
-  | %OR
-  | %XOR ) {%
-  ([[token]]) => toKeywordNode(token)
-%}
+    %AND {% keyword %}
+  | %OR {% keyword %}
+  | %XOR {% keyword %}
 
 other_keyword ->
-  ( %WHEN
-  | %THEN
-  | %ELSE
-  | %END ) {%
-  ([[token]]) => toKeywordNode(token)
-%}
+    %WHEN {% keyword %}
+  | %THEN {% keyword %}
+  | %ELSE {% keyword %}
+  | %END {% keyword %}
 
 _ -> comment:* {% ([comments]) => comments %}
 
