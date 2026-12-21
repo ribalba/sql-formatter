@@ -92,14 +92,15 @@ const parseTerm = (text: string, index: number): [Phrase, number] => {
   } else if (text[index] === '[') {
     return parseOptionalBlock(text, index + 1);
   } else {
-    let word = '';
-    while (text[index] && /[A-Za-z0-9_ ]/.test(text[index])) {
-      word += text[index];
-      index++;
-    }
-    return [word, index];
+    WORDS_REGEX.lastIndex = index;
+    const matches = WORDS_REGEX.exec(text);
+    const words = matches ? matches[0] : '';
+    return [words, index + words.length];
   }
 };
+
+// Matches a sequence of words and the spaces between them
+const WORDS_REGEX = /[A-Za-z0-9_ ]+/y;
 
 const parseMandatoryBlock = (text: string, index: number): [MandatoryBlock, number] => {
   const [items, newIndex] = parseAlteration(text, index, '}');
