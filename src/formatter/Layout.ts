@@ -32,39 +32,43 @@ export default class Layout {
    */
   public add(...items: (WS | string)[]) {
     for (const item of items) {
-      switch (item) {
-        case WS.SPACE:
+      this.addItem(item);
+    }
+  }
+
+  protected addItem(item: WS | string) {
+    switch (item) {
+      case WS.SPACE:
+        this.items.push(WS.SPACE);
+        break;
+      case WS.NO_SPACE:
+        this.trimHorizontalWhitespace();
+        break;
+      case WS.NO_NEWLINE:
+        this.trimWhitespace();
+        break;
+      case WS.NEWLINE:
+        this.trimHorizontalWhitespace();
+        this.addNewline(WS.NEWLINE);
+        break;
+      case WS.MANDATORY_NEWLINE:
+        this.trimHorizontalWhitespace();
+        this.addNewline(WS.MANDATORY_NEWLINE);
+        break;
+      case WS.INDENT:
+        this.addIndentation();
+        break;
+      case WS.SINGLE_INDENT:
+        this.items.push(WS.SINGLE_INDENT);
+        break;
+      default:
+        // Don't glue a layout item starting with "-" directly onto one ending with
+        // "-": that forms "--", which re-parses as a line comment and
+        // swallows the rest of the line (e.g. densing "a - -b" into "a--b").
+        if (item.startsWith('-') && this.lastItemEndsWith('-')) {
           this.items.push(WS.SPACE);
-          break;
-        case WS.NO_SPACE:
-          this.trimHorizontalWhitespace();
-          break;
-        case WS.NO_NEWLINE:
-          this.trimWhitespace();
-          break;
-        case WS.NEWLINE:
-          this.trimHorizontalWhitespace();
-          this.addNewline(WS.NEWLINE);
-          break;
-        case WS.MANDATORY_NEWLINE:
-          this.trimHorizontalWhitespace();
-          this.addNewline(WS.MANDATORY_NEWLINE);
-          break;
-        case WS.INDENT:
-          this.addIndentation();
-          break;
-        case WS.SINGLE_INDENT:
-          this.items.push(WS.SINGLE_INDENT);
-          break;
-        default:
-          // Don't glue a layout item starting with "-" directly onto one ending with
-          // "-": that forms "--", which re-parses as a line comment and
-          // swallows the rest of the line (e.g. densing "a - -b" into "a--b").
-          if (item.startsWith('-') && this.lastItemEndsWith('-')) {
-            this.items.push(WS.SPACE);
-          }
-          this.items.push(item);
-      }
+        }
+        this.items.push(item);
     }
   }
 
@@ -112,7 +116,11 @@ export default class Layout {
    * Returns the final SQL string.
    */
   public toString(): string {
-    return this.items.map(item => this.itemToString(item)).join('');
+    let result = '';
+    for (const item of this.items) {
+      result += this.itemToString(item);
+    }
+    return result;
   }
 
   /**

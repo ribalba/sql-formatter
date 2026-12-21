@@ -21,12 +21,16 @@ export default class InlineLayout extends Layout {
   }
 
   public add(...items: (WS | string)[]) {
-    items.forEach(item => this.addToLength(item));
+    for (const item of items) {
+      this.addToLength(item);
+      this.addItem(item);
+    }
+    // Check the width only after adding all the items,
+    // as WS.NO_SPACE can remove a space that was added just before it.
     if (this.length > this.expressionWidth) {
       // We have exceeded the allowable width
       throw new InlineLayoutError();
     }
-    super.add(...items);
   }
 
   private addToLength(item: WS | string) {
