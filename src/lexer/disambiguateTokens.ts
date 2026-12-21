@@ -20,28 +20,50 @@ import { isReserved, Token, TokenType } from './token.js';
  * array accessor `foo[1]` and array literal `[1, 2, 3]`.
  */
 export function disambiguateTokens(tokens: Token[]): Token[] {
-  return tokens
-    .map(propertyNameKeywordToIdent)
-    .map(keywordAliasAfterAs)
-    .map(funcNameToIdent)
-    .map(dataTypeToParameterizedDataType)
-    .map(identToArrayIdent)
-    .map(dataTypeToArrayKeyword);
+  const result: Token[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token.type === TokenType.IDENTIFIER) {
+      result.push(identToArrayIdent(token, nextNonCommentToken(tokens, i)));
+    } else if (isReserved(token.type)) {
+      // Look for the previous token from the already converted tokens,
+      // because an AS next to a dot is not a keyword, but an identifier.
+      const prevToken = prevNonCommentToken(result, i);
+      const nextToken = nextNonCommentToken(tokens, i);
+      result.push(disambiguateReserved(token, prevToken, nextToken));
+    } else {
+      result.push(token);
+    }
+  }
+  return result;
 }
 
-const propertyNameKeywordToIdent = (token: Token, i: number, tokens: Token[]): Token => {
-  if (isReserved(token.type)) {
-    const prevToken = prevNonCommentToken(tokens, i);
-    if (prevToken && prevToken.type === TokenType.PROPERTY_ACCESS_OPERATOR) {
-      return { ...token, type: TokenType.IDENTIFIER, text: token.raw };
+const disambiguateReserved = (
+  token: Token,
+  prevToken: Token | undefined,
+  nextToken: Token | undefined
+): Token => {
+  if (
+    isPropertyName(prevToken, nextToken) ||
+    isAliasAfterAs(token, prevToken) ||
+    isFuncNameWithoutParen(token, nextToken)
+  ) {
+    return identToArrayIdent({ ...token, type: TokenType.IDENTIFIER, text: token.raw }, nextToken);
+  }
+  if (token.type === TokenType.RESERVED_DATA_TYPE && nextToken) {
+    if (isOpenParen(nextToken)) {
+      return { ...token, type: TokenType.RESERVED_PARAMETERIZED_DATA_TYPE };
     }
-    const nextToken = nextNonCommentToken(tokens, i);
-    if (nextToken && nextToken.type === TokenType.PROPERTY_ACCESS_OPERATOR) {
-      return { ...token, type: TokenType.IDENTIFIER, text: token.raw };
+    if (isOpenBracket(nextToken)) {
+      return { ...token, type: TokenType.ARRAY_KEYWORD };
     }
   }
   return token;
 };
+
+const isPropertyName = (prevToken: Token | undefined, nextToken: Token | undefined): boolean =>
+  prevToken?.type === TokenType.PROPERTY_ACCESS_OPERATOR ||
+  nextToken?.type === TokenType.PROPERTY_ACCESS_OPERATOR;
 
 /**
  * Some dialects allow reserved words as aliases, as in `SELECT id AS set FROM tbl`.
@@ -52,15 +74,8 @@ const propertyNameKeywordToIdent = (token: Token, i: number, tokens: Token[]): T
  * Only the token types that cannot legitimately follow AS are converted, leaving
  * `CREATE TABLE t AS SELECT ...` and `PREPARE foo AS UPDATE ...` working.
  */
-const keywordAliasAfterAs = (token: Token, i: number, tokens: Token[]): Token => {
-  if (canBeAliasAfterAs(token)) {
-    const prevToken = prevNonCommentToken(tokens, i);
-    if (prevToken && isAsKeyword(prevToken)) {
-      return { ...token, type: TokenType.IDENTIFIER, text: token.raw };
-    }
-  }
-  return token;
-};
+const isAliasAfterAs = (token: Token, prevToken: Token | undefined): boolean =>
+  prevToken !== undefined && isAsKeyword(prevToken) && canBeAliasAfterAs(token);
 
 const isAsKeyword = (token: Token): boolean =>
   token.type === TokenType.RESERVED_KEYWORD && token.text === 'AS';
@@ -83,45 +98,11 @@ const canBeAliasAfterAs = (token: Token): boolean =>
   // INSERT, UPDATE, DELETE, EXECUTE, ...), so they stay keywords.
   (token.type === TokenType.RESERVED_CLAUSE && token.text === 'SET');
 
-const funcNameToIdent = (token: Token, i: number, tokens: Token[]): Token => {
-  if (token.type === TokenType.RESERVED_FUNCTION_NAME) {
-    const nextToken = nextNonCommentToken(tokens, i);
-    if (!nextToken || !isOpenParen(nextToken)) {
-      return { ...token, type: TokenType.IDENTIFIER, text: token.raw };
-    }
-  }
-  return token;
-};
+const isFuncNameWithoutParen = (token: Token, nextToken: Token | undefined): boolean =>
+  token.type === TokenType.RESERVED_FUNCTION_NAME && !(nextToken && isOpenParen(nextToken));
 
-const dataTypeToParameterizedDataType = (token: Token, i: number, tokens: Token[]): Token => {
-  if (token.type === TokenType.RESERVED_DATA_TYPE) {
-    const nextToken = nextNonCommentToken(tokens, i);
-    if (nextToken && isOpenParen(nextToken)) {
-      return { ...token, type: TokenType.RESERVED_PARAMETERIZED_DATA_TYPE };
-    }
-  }
-  return token;
-};
-
-const identToArrayIdent = (token: Token, i: number, tokens: Token[]): Token => {
-  if (token.type === TokenType.IDENTIFIER) {
-    const nextToken = nextNonCommentToken(tokens, i);
-    if (nextToken && isOpenBracket(nextToken)) {
-      return { ...token, type: TokenType.ARRAY_IDENTIFIER };
-    }
-  }
-  return token;
-};
-
-const dataTypeToArrayKeyword = (token: Token, i: number, tokens: Token[]): Token => {
-  if (token.type === TokenType.RESERVED_DATA_TYPE) {
-    const nextToken = nextNonCommentToken(tokens, i);
-    if (nextToken && isOpenBracket(nextToken)) {
-      return { ...token, type: TokenType.ARRAY_KEYWORD };
-    }
-  }
-  return token;
-};
+const identToArrayIdent = (token: Token, nextToken: Token | undefined): Token =>
+  nextToken && isOpenBracket(nextToken) ? { ...token, type: TokenType.ARRAY_IDENTIFIER } : token;
 
 const prevNonCommentToken = (tokens: Token[], index: number): Token | undefined =>
   nextNonCommentToken(tokens, index, -1);

@@ -19,10 +19,11 @@ export interface Parser {
  */
 export function createParser(tokenizer: Tokenizer): Parser {
   let paramTypesOverrides: ParamTypes = {};
-  const lexer = new LexerAdapter(chunk => [
-    ...disambiguateTokens(tokenizer.tokenize(chunk, paramTypesOverrides)),
-    createEofToken(chunk.length),
-  ]);
+  const lexer = new LexerAdapter(chunk => {
+    const tokens = disambiguateTokens(tokenizer.tokenize(chunk, paramTypesOverrides));
+    tokens.push(createEofToken(chunk.length));
+    return tokens;
+  });
   const parser = new NearleyParser(Grammar.fromCompiled(grammar), { lexer });
 
   return {

@@ -44,12 +44,12 @@ export default class TokenizerEngine {
 
       if (this.index < this.input.length) {
         // Get the next token and the token type
-        token = this.getNextToken();
+        token = this.getNextToken(precedingWhitespace);
         if (!token) {
           throw this.createParseError();
         }
 
-        tokens.push({ ...token, precedingWhitespace });
+        tokens.push(token);
       }
     }
     return tokens;
@@ -86,9 +86,9 @@ export default class TokenizerEngine {
     return undefined;
   }
 
-  private getNextToken(): Token | undefined {
+  private getNextToken(precedingWhitespace: string | undefined): Token | undefined {
     for (const rule of this.rules) {
-      const token = this.match(rule);
+      const token = this.match(rule, precedingWhitespace);
       if (token) {
         return token;
       }
@@ -97,22 +97,18 @@ export default class TokenizerEngine {
   }
 
   // Attempts to match token rule regex at current position in input
-  private match(rule: TokenRule): Token | undefined {
+  private match(rule: TokenRule, precedingWhitespace: string | undefined): Token | undefined {
     rule.regex.lastIndex = this.index;
     const matches = rule.regex.exec(this.input);
     if (matches) {
       const matchedText = matches[0];
 
-      const token: Token = {
-        type: rule.type,
-        raw: matchedText,
-        text: rule.text ? rule.text(matchedText) : matchedText,
-        start: this.index,
-      };
-
-      if (rule.key) {
-        token.key = rule.key(matchedText);
-      }
+      const { type } = rule;
+      const text = rule.text ? rule.text(matchedText) : matchedText;
+      const start = this.index;
+      const token: Token = rule.key
+        ? { type, raw: matchedText, text, start, key: rule.key(matchedText), precedingWhitespace }
+        : { type, raw: matchedText, text, start, precedingWhitespace };
 
       // Advance current position by matched token length
       this.index += matchedText.length;
