@@ -61,11 +61,15 @@ export default class Layout {
           // "-": that forms "--", which re-parses as a line comment and
           // swallows the rest of the line (e.g. densing "a - -b" into "a--b").
           if (item.startsWith('-') && this.lastItemEndsWith('-')) {
-            this.items.push(WS.SPACE);
+            this.separateDashes();
           }
           this.items.push(item);
       }
     }
+  }
+
+  protected separateDashes() {
+    this.items.push(WS.SPACE);
   }
 
   private lastItemEndsWith(suffix: string): boolean {

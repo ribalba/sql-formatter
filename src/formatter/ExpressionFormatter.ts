@@ -205,6 +205,13 @@ export default class ExpressionFormatter {
   }
 
   private formatParenthesis(node: ParenthesisNode) {
+    if (this.layout instanceof InlineLayout) {
+      this.layout.openParenthesis(node.openParen);
+      this.formatSubExpression(node.children, node.openParen);
+      this.layout.closeParenthesis(node.closeParen);
+      return;
+    }
+
     const inlineLayout = this.formatInlineExpression(node.children, node.openParen);
 
     if (inlineLayout) {
