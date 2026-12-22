@@ -56,5 +56,6 @@ if (process.argv[2] === 'calibrate') {
     operations += iterations;
   }
   if (failed) process.exit(1);
-  console.log(`${Date.now()} benchmark_operations=${operations}`);
+  // GMT reads custom metrics from lines "<timestamp in microseconds> <name>=<value>".
+  console.log(`${Date.now() * 1000} benchmark_operations=${operations}`);
 }

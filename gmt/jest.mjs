@@ -24,4 +24,5 @@ for (let i = 0; i < repeats; i++) {
   }
   passed += result.numPassedTests;
 }
-console.log(`${Date.now()} tests_passed=${passed}`);
+// GMT reads custom metrics from lines "<timestamp in microseconds> <name>=<value>".
+console.log(`${Date.now() * 1000} tests_passed=${passed}`);
